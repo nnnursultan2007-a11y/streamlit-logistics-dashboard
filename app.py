@@ -1,7 +1,10 @@
+import asyncio
 import collections
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from cities import cities
 from containers import Just, Left, Nothing, Right
@@ -121,10 +124,11 @@ page = st.sidebar.radio(
         "Шолу", "Тапсырыстар", "Қоймалар", "Маршруттар", "Көліктер",
         "Маршрутты есептеу", "Functional Core", "Maybe / Either",
         "Lazy Evaluation", "Event Bus / FRP",
+        "Интеграция №7–8", "Карта слежения",
     ]
 )
 st.sidebar.markdown("---")
-st.sidebar.caption("Зертханалар №1–6 · Python functions")
+st.sidebar.caption("Зертханалар №1–8 · Python functions")
 
 ready_orders = filter_orders(orders, by_status("ready"))
 available_vehicles = [vehicle for vehicle in vehicles if vehicle[3]]
@@ -459,3 +463,93 @@ elif page == "Event Bus / FRP":
             st.dataframe(pd.DataFrame(bus.views["delivered"]), use_container_width=True, hide_index=True)
         else:
             st.caption("Әзірге жеткізу оқиғасы жоқ.")
+
+
+elif page == "Интеграция №7–8":
+    st.subheader("Зертханалық жұмыстар №7–8 · Интеграция")
+    st.caption("№7: функция композициясы, өзгермейтін модельдер және сервистер. №8: asyncio арқылы асинхронды есептер және End-to-End процесс.")
+    from lab7 import compose, pipe, Warehouse as LabWarehouse, Queue as LabQueue, default_route_service, default_queue_service, default_report_service
+    from lab8 import simulate_day, weekly_report, end_to_end
+    tab7, tab8 = st.tabs(["№7 · Композиция және ООП", "№8 · Async / End-to-End"])
+    with tab7:
+        st.markdown("#### Функция композициясы")
+        a, b = st.columns(2)
+        a.metric("compose( +3, ×2 )(4)", compose(lambda x: x + 3, lambda x: x * 2)(4))
+        b.metric("pipe(4, ×2, +3)", pipe(4, lambda x: x * 2, lambda x: x + 3))
+        st.caption("compose оңнан солға, pipe солдан оңға орындайды.")
+        selected_wh = st.selectbox("Қойманы таңдаңыз", warehouses,
+            format_func=lambda w: f"№{w[0]} · {w[1]}", key="lab7_warehouse")
+        wh_orders = tuple(o for o in orders if o[1] == selected_wh[0])
+        selected_ids = st.multiselect("Осы қойманың тапсырыстары",
+            [o[0] for o in wh_orders], default=[o[0] for o in wh_orders[:3]], key="lab7_orders")
+        if selected_ids:
+            by_id = {o[0]: o for o in wh_orders}
+            selected_orders = tuple(by_id[i] for i in selected_ids)
+            queue_service = default_queue_service()
+            new_queue = LabQueue()
+            for order in selected_orders:
+                new_queue = queue_service.enqueue(order, new_queue)
+            try:
+                route = default_route_service().plan(
+                    new_queue.orders, LabWarehouse(selected_wh[0], selected_wh[1], selected_wh[2]))
+                report_service = default_report_service()
+                report_service.add_orders("today", new_queue.orders)
+                report = report_service.daily_report("today")
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Кезектегі тапсырыс", len(new_queue.orders))
+                c2.metric("Жалпы салмақ", f"{route.total_weight:,} кг")
+                c3.metric("Оқу маршруты", f"{route.distance_km} км")
+                st.write(f"**Маршрут күйі:** {route.status}")
+                st.write(f"**Тапсырыс ID-лері:** {route.order_ids}")
+                st.json(report)
+            except ValueError as error:
+                st.error(f"Маршрут құру қатесі: {error}")
+        else:
+            st.info("Маршрут құру үшін кемінде бір тапсырысты таңдаңыз.")
+    with tab8:
+        st.markdown("#### Асинхронды күндік және апталық есеп")
+        if st.button("Күндік және апталық есепті орындау", key="lab8_reports"):
+            st.session_state["lab8_day_report"] = asyncio.run(simulate_day(list(orders), list(vehicles)))
+            st.session_state["lab8_week_report"] = asyncio.run(weekly_report(list(orders)))
+        if "lab8_day_report" in st.session_state:
+            day = st.session_state["lab8_day_report"]
+            week = st.session_state["lab8_week_report"]
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Тапсырыс саны", day["orders_count"])
+            c2.metric("Жалпы салмақ", f'{day["total_weight"]:,} кг')
+            c3.metric("Қолжетімді көлік", day["vehicles_available"])
+            c4.metric("Бос көлік сыйымдылығы", f'{day["capacity_available"]:,} кг')
+            st.dataframe(pd.DataFrame(
+                [{"Күйі": k, "Саны": v} for k, v in day["by_status"].items()]
+            ), use_container_width=True, hide_index=True)
+            st.markdown("**Апталық есеп:**")
+            st.json(week)
+        st.divider()
+        st.markdown("#### End-to-End толық процесс")
+        st.caption("Тапсырыстар → сүзу → Lazy Evaluation → көлік тағайындау → Event Bus → есеп.")
+        if st.button("End-to-End процесін іске қосу", key="lab8_e2e"):
+            st.session_state["lab8_e2e_report"] = asyncio.run(end_to_end(list(orders), list(vehicles)))
+        if "lab8_e2e_report" in st.session_state:
+            st.json(st.session_state["lab8_e2e_report"])
+
+elif page == "Карта слежения":
+    st.subheader("Көліктердің қозғалыс картасы")
+    st.caption("Бұл — демонстрациялық симуляция; нақты GPS-трекер емес.")
+    from tracking import build_truck_plan, render_map_html
+    tab_dynamic, tab_uploaded = st.tabs(["Жоба деректерінен карта", "Жүктелген HTML карта"])
+    with tab_dynamic:
+        plan = build_truck_plan(orders, vehicles, warehouses)
+        st.caption(f"Маршрутқа тағайындалған көлік саны: {len(plan)}")
+        if plan:
+            components.html(render_map_html(plan), height=680, scrolling=False)
+        else:
+            st.warning("Қазіргі деректерден маршрут табылмады.")
+    with tab_uploaded:
+        map_file = Path(__file__).resolve().parent / "tracking_map.html"
+        if map_file.exists():
+            html_text = map_file.read_text(encoding="utf-8")
+            components.html(html_text, height=680, scrolling=False)
+            st.download_button("Карта HTML файлын жүктеу", html_text,
+                file_name="tracking_map.html", mime="text/html")
+        else:
+            st.warning("tracking_map.html файлы репозиторийде табылмады.")
