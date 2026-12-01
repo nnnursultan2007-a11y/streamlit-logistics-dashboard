@@ -41,7 +41,7 @@ py -m streamlit run app.py
 
 ## Файлдар
 
-`app.py`, `main.py`, `containers.py`, `cities.py`, `warehouses.py`, `orders.py`, `vehicles.py`, `test_main.py`, `requirements.txt`.
+`app.py`, `main.py`, `containers.py`, `cities.py`, `warehouses.py`, `orders.py`, `vehicles.py`, `lab7.py`, `lab8.py`, `tracking.py`, `tracking_map.html`, `test_main.py`, `test_lab78.py`, `requirements.txt`.
 
 
 ## Зертханалық жұмыс №7 — композиция, модульдік және ООП
