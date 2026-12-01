@@ -923,6 +923,89 @@ def reports_menu():
 # ОСНОВНАЯ ПРОГРАММА
 # =========================
 
+
+# =========================
+# ЛАБОРАТОРНЫЕ №7–8 — ИНТЕГРАЦИЯ
+# =========================
+
+def lab78_menu():
+    from lab7 import Warehouse, Queue, default_route_service, default_queue_service, default_report_service
+    from lab8 import simulate_day, weekly_report, end_to_end, run_async
+    queue_service = default_queue_service()
+    route_service = default_route_service()
+    report_service = default_report_service()
+    current_queue = Queue()
+    while True:
+        print("\n----- Лабораторные №7–8 -----")
+        print("1. Новый заказ → очередь → маршрут → отчёт")
+        print("2. Асинхронная статистика за день")
+        print("3. Недельный отчёт")
+        print("4. Полный End-to-End процесс")
+        print("5. Карта слежения")
+        print("0. Назад")
+        choice = input("Выберите: ").strip()
+        if choice == "1":
+            raw_id = parse_int(input("ID заказа: "))
+            raw_wh = parse_int(input("ID склада: "))
+            raw_weight = parse_int(input("Вес заказа (кг): "))
+            if raw_id.is_nothing() or raw_wh.is_nothing() or raw_weight.is_nothing():
+                print("Ошибка: ID и вес должны быть целыми числами.")
+                continue
+            order_id = raw_id.get_or_else(None)
+            wh_id = raw_wh.get_or_else(None)
+            weight = raw_weight.get_or_else(None)
+            warehouse = get_warehouse(wh_id, warehouses)
+            if warehouse is None or weight <= 0:
+                print("Ошибка: склад не найден или вес должен быть положительным.")
+                continue
+            order = (order_id, wh_id, weight, "new")
+            current_queue = queue_service.enqueue(order, current_queue)
+            same_wh = tuple(o for o in current_queue.orders if o[1] == wh_id)
+            try:
+                route = route_service.plan(same_wh, Warehouse(*warehouse))
+                report_service.add_orders("today", same_wh)
+                print("Маршрут:", route)
+                print("Есеп:", report_service.daily_report("today"))
+            except (ValueError, TypeError) as error:
+                print("Маршрут қатесі:", error)
+        elif choice == "2":
+            print(run_async(simulate_day(list(orders), list(vehicles))))
+        elif choice == "3":
+            print(run_async(weekly_report(list(orders))))
+        elif choice == "4":
+            print(run_async(end_to_end(list(orders), list(vehicles))))
+        elif choice == "5":
+            from tracking import export_map
+            print("Карта сақталды:", export_map(orders, vehicles, warehouses, open_browser=True))
+        elif choice == "0":
+            break
+        else:
+            print("Қате таңдау.")
+
+
+def main_menu():
+    while True:
+        print("\n========== CIS LOGISTICS ==========")
+        print("1. Pipelines")
+        print("2. Reports")
+        print("3. Async/FRP")
+        print("4. Лабораторные №7–8 — Integration")
+        print("0. Выход")
+        choice = input("Выберите раздел: ").strip()
+        if choice == "1":
+            pipelines_menu()
+        elif choice == "2":
+            reports_menu()
+        elif choice == "3":
+            async_frp_menu()
+        elif choice == "4":
+            lab78_menu()
+        elif choice == "0":
+            print("Выход из программы.")
+            break
+        else:
+            print("Неверный выбор.")
+
 if __name__ == "__main__":
 
     print("======================================")
