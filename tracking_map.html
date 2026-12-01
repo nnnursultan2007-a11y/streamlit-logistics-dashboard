@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CIS Logistics — карта слежения</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+  #map { position: absolute; inset: 0 320px 0 0; }
+  #panel { position: absolute; top: 0; right: 0; bottom: 0; width: 320px; overflow-y: auto;
+           box-sizing: border-box; padding: 12px; background: #fff; color: #222; border-left: 1px solid #ddd; }
+  #panel h1 { font-size: 16px; margin: 0 0 8px; }
+  .ctl { display: flex; gap: 6px; margin-bottom: 10px; align-items: center; font-size: 13px; }
+  button { cursor: pointer; padding: 4px 10px; }
+  .truck { border: 1px solid #ddd; border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; font-size: 13px; }
+  .bar { height: 6px; background: #eee; border-radius: 3px; margin-top: 4px; overflow: hidden; }
+  .bar > div { height: 100%; background: #2a7de1; width: 0; }
+  .done .bar > div { background: #2e9e4f; }
+  .tr-icon { font-size: 22px; line-height: 22px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+  @media (prefers-color-scheme: dark) {
+    #panel { background: #1e1e1e; color: #eee; border-left-color: #333; }
+    .truck { border-color: #3a3a3a; } .bar { background: #333; }
+  }
+  @media (max-width: 700px) {
+    #map { inset: 0 0 45% 0; } #panel { top: 55%; width: auto; left: 0; border-left: 0; border-top: 1px solid #ddd; }
+  }
+</style></head><body>
+<div id="map"></div>
+<div id="panel">
+  <h1>Грузовики в рейсе</h1>
+  <div class="ctl">
+    <button id="pp">Пауза</button><button id="rs">Заново</button>
+    <label>скорость ×<select id="sp"><option>1</option><option selected>2</option><option>4</option><option>8</option></select></label>
+  </div>
+  <div id="list"></div>
+  <p style="font-size:12px;opacity:.7">Симуляция: позиции считаются по времени, не GPS. Маршруты по дорогам строит OSRM (router.project-osrm.org).</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const TRUCKS = [{"order_id": "1", "vehicle_id": "1", "model": "Ford Transit", "weight": 500, "route": ["Алматы", "Талдыкорган", "Новосибирск"], "points": [[43.238, 76.889], [45.017, 78.373], [55.03, 82.92]], "length_km": 1390}, {"order_id": "2", "vehicle_id": "2", "model": "Mercedes Sprinter", "weight": 700, "route": ["Астана", "Караганда", "Алматы"], "points": [[51.169, 71.449], [49.806, 73.085], [43.238, 76.889]], "length_km": 977}, {"order_id": "3", "vehicle_id": "4", "model": "Ford Transit", "weight": 300, "route": ["Шымкент", "Ташкент", "Самарканд"], "points": [[42.317, 69.59], [41.3, 69.24], [39.654, 66.976]], "length_km": 382}, {"order_id": "5", "vehicle_id": "5", "model": "Mercedes Sprinter", "weight": 450, "route": ["Атырау", "Актобе", "Екатеринбург", "Москва"], "points": [[47.107, 51.923], [50.283, 57.167], [56.839, 60.605], [55.756, 37.617]], "length_km": 2702}, {"order_id": "6", "vehicle_id": "7", "model": "Ford Transit", "weight": 600, "route": ["Актау", "Атырау", "Баку"], "points": [[43.65, 51.15], [47.107, 51.923], [40.409, 49.867]], "length_km": 1152}, {"order_id": "7", "vehicle_id": "8", "model": "Mercedes Sprinter", "weight": 800, "route": ["Москва", "Минск", "Санкт-Петербург"], "points": [[55.756, 37.617], [53.9, 27.567], [59.934, 30.336]], "length_km": 1367}, {"order_id": "8", "vehicle_id": "10", "model": "Ford Transit", "weight": 250, "route": ["Санкт-Петербург", "Москва", "Екатеринбург"], "points": [[59.934, 30.336], [55.756, 37.617], [56.839, 60.605]], "length_km": 2050}];
+const SPEED_KMH = 3000;         // ускоренная скорость демо: 3000 км «дороги» за час реального времени
+const OSRM = 'https://router.project-osrm.org/route/v1/driving/';
+const map = L.map('map').setView([49, 62], 4);
+// Плитки: OSM-сервер блокирует запросы без Referer (file:// его не шлёт) -> 403, а CARTO без ключа рисует «API KEY REQUIRED».
+// Поэтому основной слой — Esri World Street Map (без ключа и Referer), запасные — OSM France и OSM.
+const SOURCES = [
+  { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    opt: { maxZoom: 18, attribution: 'Tiles &copy; Esri, HERE, Garmin, OpenStreetMap contributors' } },
+  { url: 'https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png',
+    opt: { maxZoom: 18, subdomains: 'abc', attribution: '&copy; OpenStreetMap contributors, tiles OSM France' } },
+  { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    opt: { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' } }
+];
+let srcIdx = 0, baseLayer = null, tileErrs = 0;
+function useSource(i) {
+  if (baseLayer) map.removeLayer(baseLayer);
+  tileErrs = 0;
+  baseLayer = L.tileLayer(SOURCES[i].url, SOURCES[i].opt).addTo(map);
+  baseLayer.on('tileerror', () => {
+    if (++tileErrs >= 3 && srcIdx < SOURCES.length - 1) useSource(++srcIdx);
+  });
+}
+useSource(0);
+
+const rad = d => d * Math.PI / 180;
+function hav(a, b) {
+  const h = Math.sin(rad(b[0]-a[0])/2)**2 + Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(rad(b[1]-a[1])/2)**2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+function makePath(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i-1] + hav(pts[i-1], pts[i]));
+  return { pts, cum, total: cum[cum.length-1] };
+}
+function posOn(p, f) {
+  const target = p.total * Math.min(1, Math.max(0, f));
+  for (let i = 1; i < p.pts.length; i++) {
+    if (p.cum[i] >= target) {
+      const seg = p.cum[i] - p.cum[i-1], k = seg ? (target - p.cum[i-1]) / seg : 0;
+      return [p.pts[i-1][0] + (p.pts[i][0]-p.pts[i-1][0])*k, p.pts[i-1][1] + (p.pts[i][1]-p.pts[i-1][1])*k];
+    }
+  }
+  return p.pts[p.pts.length-1];
+}
+async function osrmRoute(pts) {
+  const coords = pts.map(p => p[1] + ',' + p[0]).join(';');
+  const r = await fetch(OSRM + coords + '?overview=full&geometries=geojson');
+  const j = await r.json();
+  if (j.code !== 'Ok') throw new Error(j.code);
+  return { pts: j.routes[0].geometry.coordinates.map(c => [c[1], c[0]]), km: j.routes[0].distance / 1000 };
+}
+
+const list = document.getElementById('list');
+const state = TRUCKS.map((t, i) => {
+  const line = L.polyline(t.points, { color: '#999', weight: 3, opacity: .6, dashArray: '6 6' }).addTo(map);
+  t.points.forEach((p, j) => L.circleMarker(p, { radius: 4, color: '#555', fillColor: '#fff', fillOpacity: 1 })
+    .bindTooltip(t.route[j]).addTo(map));
+  const icon = L.divIcon({ className: '', html: '<div class="tr-icon">🚚</div>', iconSize: [22, 22], iconAnchor: [11, 11] });
+  const marker = L.marker(t.points[0], { icon }).bindTooltip('Машина ' + t.vehicle_id + ' · заказ ' + t.order_id).addTo(map);
+  const el = document.createElement('div'); el.className = 'truck';
+  el.innerHTML = '<b>Машина ' + t.vehicle_id + '</b> (' + t.model + ') · заказ ' + t.order_id + ' · ' + t.weight + ' кг<br>' +
+    t.route.join(' → ') + '<br><span class="km">строим маршрут по дорогам…</span><br><span class="st"></span><div class="bar"><div></div></div>';
+  list.appendChild(el);
+  return { t, line, marker, el, path: makePath(t.points), km: t.length_km, real: false, offset: (i % 5) * 0.08 };
+});
+
+let elapsed = 0, last = performance.now(), paused = false, loaded = false;
+function frame(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (!paused && loaded) elapsed += dt * Number(document.getElementById('sp').value);
+  for (const s of state) {
+    const duration = s.km / SPEED_KMH * 3600;
+    const f = loaded ? Math.min(1, Math.max(0, (elapsed - s.offset * duration) / duration)) : 0;
+    s.marker.setLatLng(posOn(s.path, f));
+    s.el.querySelector('.bar > div').style.width = (f * 100).toFixed(1) + '%';
+    s.el.querySelector('.st').textContent = !loaded ? 'Загрузка маршрутов…' :
+      f === 0 ? 'Ожидает выезда' : f < 1 ? 'В пути · ' + Math.round(f * 100) + '%' : 'Доставлено';
+    s.el.classList.toggle('done', f === 1);
+  }
+  requestAnimationFrame(frame);
+}
+
+async function loadRoutes() {
+  for (const s of state) {            // по одному, чтобы не перегружать публичный сервер OSRM
+    try {
+      const r = await osrmRoute(s.t.points);
+      s.path = makePath(r.pts); s.km = r.km; s.real = true;
+      s.line.setLatLngs(r.pts); s.line.setStyle({ color: '#2a7de1', opacity: .8, dashArray: null });
+      s.el.querySelector('.km').textContent = 'по дорогам · ' + Math.round(r.km) + ' км';
+    } catch (e) {
+      s.el.querySelector('.km').textContent = 'дорога не найдена, прямая линия · ' + s.t.length_km + ' км';
+    }
+  }
+  loaded = true; elapsed = 0;
+  if (state.length) map.fitBounds(L.featureGroup(state.map(s => s.line)).getBounds().pad(0.1));
+}
+
+document.getElementById('pp').onclick = e => { paused = !paused; e.target.textContent = paused ? 'Продолжить' : 'Пауза'; };
+document.getElementById('rs').onclick = () => { elapsed = 0; };
+if (state.length) map.fitBounds(L.featureGroup(state.map(s => s.line)).getBounds().pad(0.1));
+requestAnimationFrame(frame);
+loadRoutes();
+</script></body></html>
